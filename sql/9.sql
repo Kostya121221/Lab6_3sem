@@ -1,13 +1,15 @@
-WITH totals AS (
-    SELECT o.id, SUM(os.quantity * os.unit_price) AS amount
-    FROM orders o
-    JOIN order_services os ON os.order_id = o.id
-    WHERE o.closed_on IS NOT NULL
-    GROUP BY o.id
+-- Блокировка строки заказа исключает одновременное закрытие и добавление.
+WITH open_order AS (
+    SELECT id FROM orders WHERE id = $1 AND closed_on IS NULL
+    FOR UPDATE
 )
-SELECT id AS "Заказ", amount AS "Сумма, руб.",
-       ROUND(avg_amount, 2) AS "Средний чек, руб."
-FROM totals
-CROSS JOIN (SELECT AVG(amount) AS avg_amount FROM totals) a
-WHERE amount > avg_amount
-ORDER BY amount DESC, id;
+INSERT INTO order_services AS os (order_id, service_id, quantity, unit_price)
+SELECT o.id, s.id, $3::integer, s.price
+FROM open_order o
+JOIN services s ON s.id = $2
+WHERE $3::integer > 0
+ON CONFLICT (order_id, service_id) DO UPDATE
+SET quantity = os.quantity + EXCLUDED.quantity
+RETURNING order_id AS "Заказ", service_id AS "Услуга",
+          quantity AS "Количество", unit_price AS "Цена, руб.",
+          quantity * unit_price AS "За услугу, руб.";
